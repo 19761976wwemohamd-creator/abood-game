@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>مطاردة عبودي وعلي 3D</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0f172a;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #fff;
+      touch-action: none;
+    }
+    #gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .pill {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      padding: 8px 14px;
+      border-radius: 999px;
+      backdrop-filter: blur(6px);
+    }
+    #overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: rgba(2, 6, 23, 0.84);
+      z-index: 20;
+      text-align: center;
+      padding: 24px;
+    }
+    #overlay.hidden { display: none; }
+    h1 { margin: 0; font-size: 28px; color: #38bdf8; }
+    p { margin: 0; max-width: 360px; color: #cbd5e1; line-height: 1.6; }
+    #startBtn {
+      border: 0;
+      border-radius: 14px;
+      padding: 14px 34px;
+      font-size: 18px;
+      font-weight: 800;
+      background: #22c55e;
+      color: #052e16;
+      cursor: pointer;
+    }
+    #startBtn:active { transform: scale(0.97); }
+    #controls {
+      position: fixed;
+      bottom: 18px;
+      left: 18px;
+      right: 18px;
+      display: flex;
+      justify-content: space-between;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .ctrl-btn {
+      pointer-events: auto;
+      width: 68px;
+      height: 68px;
+      border-radius: 20px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(30, 41, 59, 0.8);
+      color: #fff;
+      font-size: 24px;
+      font-weight: 800;
+      user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="hud">
+    <div class="pill">الوقت: <span id="scoreVal">0</span>ث</div>
+    <div class="pill">الأفضل: <span id="bestVal">0</span>ث</div>
+  </div>
+
+  <div id="overlay">
+    <h1>مطاردة عبودي وعلي 3D</h1>
+    <p>اهرب من علي داخل الساحة! استخدم الأسهم أو أزرار اللمس أو السحب للتحرك.</p>
+    <button id="startBtn" type="button">ابدأ اللعب</button>
+  </div>
+
+  <div id="controls">
+    <div style="display:flex;gap:10px;">
+      <button class="ctrl-btn" id="btnLeft" type="button">◀</button>
+      <button class="ctrl-btn" id="btnRight" type="button">▶</button>
+    </div>
+    <div style="display:flex;gap:10px;">
+      <button class="ctrl-btn" id="btnUp" type="button">▲</button>
+      <button class="ctrl-btn" id="btnDown" type="button">▼</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById("gameCanvas");
+      const ctx2d = canvas.getContext("2d");
+      const overlay = document.getElementById("overlay");
+      const startBtn = document.getElementById("startBtn");
+      const scoreVal = document.getElementById("scoreVal");
+      const bestVal = document.getElementById("bestVal");
+
+      const BEST_KEY = "aboodi_ali_best_v1";
+      let bestTime = Number(localStorage.getItem(BEST_KEY) || 0);
+      bestVal.textContent = bestTime;
+
+      const keys = { up: false, down: false, left: false, right: false };
+      let running = false;
+      let startTime = 0;
+      let elapsed = 0;
+      let rafId = 0;
+      let useThree = false;
+      let threeState = null;
+
+      const state = {
+        aboodi: { x: 0, z: 4, speed: 7.5 },
+        ali: { x: 0, z: -6, speed: 4.9 },
+        arena: 11
+      };
+
+      function resize() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        canvas.width = w;
+        canvas.height = h;
+        if (threeState) {
+          threeState.camera.aspect = w / h;
+          threeState.camera.updateProjectionMatrix();
+          threeState.renderer.setSize(w, h);
+        }
+      }
+      window.addEventListener("resize", resize);
+      resize();
+
+      function bindHold(id, dir) {
+        const el = document.getElementById(id);
+        const on = (e) => { e.preventDefault(); keys[dir] = true; };
+        const off = (e) => { e.preventDefault(); keys[dir] = false; };
+        el.addEventListener("pointerdown", on);
+        el.addEventListener("pointerup", off);
+        el.addEventListener("pointerleave", off);
+        el.addEventListener("pointercancel", off);
+      }
+      bindHold("btnLeft", "left");
+      bindHold("btnRight", "right");
+      bindHold("btnUp", "up");
+      bindHold("btnDown", "down");
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowLeft" || e.key === "a") keys.left = true;
+        if (e.key === "ArrowRight" || e.key === "d") keys.right = true;
+        if (e.key === "ArrowUp" || e.key === "w") keys.up = true;
+        if (e.key === "ArrowDown" || e.key === "s") keys.down = true;
+      });
+      window.addEventListener("keyup", (e) => {
+        if (e.key === "ArrowLeft" || e.key === "a") keys.left = false;
+        if (e.key === "ArrowRight" || e.key === "d") keys.right = false;
+        if (e.key === "ArrowUp" || e.key === "w") keys.up = false;
+        if (e.key === "ArrowDown" || e.key === "s") keys.down = false;
+      });
+
+      function initThreeIfAvailable() {
+        if (threeState || !window.THREE) return;
+        try {
+          const THREE = window.THREE;
+          const scene = new THREE.Scene();
+          scene.background = new THREE.Color(0x0f172a);
+
+          const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+          camera.position.set(0, 13, 15);
+          camera.lookAt(0, 0, 0);
+
+          const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+          renderer.setSize(window.innerWidth, window.innerHeight);
+
+          const light = new THREE.DirectionalLight(0xffffff, 1.2);
+          light.position.set(6, 14, 8);
+          scene.add(light);
+          scene.add(new THREE.AmbientLight(0x94a3b8, 0.7));
+
+          const floor = new THREE.Mesh(
+            new THREE.BoxGeometry(state.arena * 2, 0.6, state.arena * 2),
+            new THREE.MeshStandardMaterial({ color: 0x1e293b })
+          );
+          floor.position.y = -0.3;
+          scene.add(floor);
+
+          const aboodiMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(1.3, 1.8, 1.3),
+            new THREE.MeshStandardMaterial({ color: 0x22c55e })
+          );
+          aboodiMesh.position.y = 0.9;
+          scene.add(aboodiMesh);
+
+          const aliMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(1.3, 1.8, 1.3),
+            new THREE.MeshStandardMaterial({ color: 0xef4444 })
+          );
+          aliMesh.position.y = 0.9;
+          scene.add(aliMesh);
+
+          threeState = { scene, camera, renderer, aboodiMesh, aliMesh };
+          useThree = true;
+        } catch (err) {
+          useThree = false;
+          threeState = null;
+        }
+      }
+
+      function resetRound() {
+        state.aboodi.x = 0;
+        state.aboodi.z = 5;
+        state.ali.x = (Math.random() > 0.5 ? 1 : -1) * 6;
+        state.ali.z = -7;
+        state.ali.speed = 4.9;
+        elapsed = 0;
+        scoreVal.textContent = "0";
+        startTime = performance.now();
+      }
+
+      function startGame() {
+        initThreeIfAvailable();
+        resetRound();
+        running = true;
+        overlay.classList.add("hidden");
+        cancelAnimationFrame(rafId);
+        let last = performance.now();
+
+        function loop(now) {
+          if (!running) return;
+          const dt = Math.min(0.05, (now - last) / 1000);
+          last = now;
+
+          elapsed = Math.floor((now - startTime) / 1000);
+          scoreVal.textContent = elapsed;
+          state.ali.speed = Math.min(7.2, 4.9 + elapsed * 0.08);
+
+          let mx = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+          let mz = (keys.down ? 1 : 0) - (keys.up ? 1 : 0);
+          if (mx && mz) {
+            mx *= 0.7071;
+            mz *= 0.7071;
+          }
+
+          state.aboodi.x = Math.max(-state.arena + 0.8, Math.min(state.arena - 0.8, state.aboodi.x + mx * state.aboodi.speed * dt));
+          state.aboodi.z = Math.max(-state.arena + 0.8, Math.min(state.arena - 0.8, state.aboodi.z + mz * state.aboodi.speed * dt));
+
+          const dx = state.aboodi.x - state.ali.x;
+          const dz = state.aboodi.z - state.ali.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          state.ali.x += (dx / dist) * state.ali.speed * dt;
+          state.ali.z += (dz / dist) * state.ali.speed * dt;
+
+          if (dist < 1.35) {
+            running = false;
+            if (elapsed > bestTime) {
+              bestTime = elapsed;
+              localStorage.setItem(BEST_KEY, String(bestTime));
+              bestVal.textContent = bestTime;
+            }
+            overlay.querySelector("h1").textContent = "مسكك علي!";
+            overlay.querySelector("p").textContent = "صمدت " + elapsed + " ثانية. اضغط لإعادة المحاولة.";
+            startBtn.textContent = "إعادة اللعب";
+            overlay.classList.remove("hidden");
+            return;
+          }
+
+          if (useThree && threeState) {
+            threeState.aboodiMesh.position.x = state.aboodi.x;
+            threeState.aboodiMesh.position.z = state.aboodi.z;
+            threeState.aliMesh.position.x = state.ali.x;
+            threeState.aliMesh.position.z = state.ali.z;
+            threeState.camera.position.x = state.aboodi.x * 0.55;
+            threeState.camera.position.z = state.aboodi.z + 11;
+            threeState.camera.lookAt(state.aboodi.x * 0.5, 0, state.aboodi.z);
+            threeState.renderer.render(threeState.scene, threeState.camera);
+          } else if (ctx2d) {
+            ctx2d.fillStyle = "#0f172a";
+            ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+            const scale = Math.min(canvas.width, canvas.height) / (state.arena * 2.4);
+            const cx = canvas.width / 2;
+            const cy = canvas.height / 2;
+            ctx2d.strokeStyle = "#38bdf8";
+            ctx2d.lineWidth = 2;
+            ctx2d.strokeRect(cx - state.arena * scale, cy - state.arena * scale, state.arena * 2 * scale, state.arena * 2 * scale);
+
+            ctx2d.fillStyle = "#22c55e";
+            ctx2d.beginPath();
+            ctx2d.arc(cx + state.aboodi.x * scale, cy + state.aboodi.z * scale, 12, 0, Math.PI * 2);
+            ctx2d.fill();
+
+            ctx2d.fillStyle = "#ef4444";
+            ctx2d.beginPath();
+            ctx2d.arc(cx + state.ali.x * scale, cy + state.ali.z * scale, 12, 0, Math.PI * 2);
+            ctx2d.fill();
+          }
+
+          rafId = requestAnimationFrame(loop);
+        }
+
+        rafId = requestAnimationFrame(loop);
+      }
+
+      startBtn.addEventListener("click", startGame);
+    })();
+  </script>
+  <script defer src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+</body>
+</html>
